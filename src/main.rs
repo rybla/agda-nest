@@ -1,4 +1,4 @@
-use std::fs;
+use std::{env, fs, path::Path};
 
 use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
@@ -13,7 +13,7 @@ struct Cli {
     #[arg(long, help = "List installed commands")]
     list: bool,
 
-    #[arg(short, long, action = ArgAction::Count, help = "Use verbose output (-vv very verbose/build.rs output)")]
+    #[arg(short, long, action = ArgAction::Count, help = "Use verbose output")]
     verbose: u8,
 
     #[arg(short, long, help = "Do not print agda-nest log messages")]
@@ -95,10 +95,15 @@ fn main_impl() -> Result<()> {
         Some(Commands::New { name }) => {
             println!("Creating new package: \"{name}\"");
 
-            fs::create_dir(format!("./{name}"))?;
+            let package_dir = format!("./{name}");
+            let package_dir = Path::new(&package_dir);
+            if !package_dir.exists() {
+                fs::create_dir_all(package_dir)?;
+            }
+            env::set_current_dir(package_dir)?;
 
             fs::write(
-                format!("./{name}/flake.nix"),
+                "flake.nix",
                 "
 {{
     description = \"TODO: description of this package.\";
@@ -131,7 +136,7 @@ fn main_impl() -> Result<()> {
             )?;
 
             fs::write(
-                format!("./{name}/{name}.agda-lib"),
+                format!("{name}.agda-lib"),
                 format!(
                     "
 name: ${name}
@@ -143,7 +148,7 @@ depend: standard-library
             )?;
 
             fs::write(
-                format!("./{name}/.gitignore"),
+                ".gitignore",
                 "
 build
 .agdai
@@ -151,10 +156,10 @@ build
                 .trim_start(),
             )?;
 
-            fs::create_dir(format!("./{name}/src/"))?;
+            fs::create_dir("src/")?;
 
             fs::write(
-                format!("./{name}/src/Everything.agda"),
+                "src/Everything.agda",
                 "
 module Everything where
 "
