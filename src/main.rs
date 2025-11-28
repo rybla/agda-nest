@@ -189,7 +189,9 @@ in
             "
 name: ${name}
 include: src
-depend: standard-library
+depend:
+    standard-library
+flags:
 "
         )
         .trim_start(),
