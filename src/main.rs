@@ -1,4 +1,4 @@
-use std::{env, fs, path::Path};
+use std::{env, fs, io, path::Path};
 
 use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
@@ -102,74 +102,21 @@ fn main_impl() -> Result<()> {
             }
             env::set_current_dir(package_dir)?;
 
-            fs::write(
-                "flake.nix",
-                "
-{{
-    description = \"TODO: description of this package.\";
-
-    inputs = {{
-        nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";
-        flake-utils.url = \"github:numtide/flake-utils\";
-    }};
-
-    outputs = {{ self, nixpkgs, flake-utils }}:
-    flake-utils.lib.eachDefaultSystem (system:
-        let
-            pkgs = nixpkgs.legacyPackages.${{system}};
-
-            agdaWithPkgs = pkgs.agda.withPackages (p: [
-                p.standard-library
-            ]);
-        in
-            {{
-                devShells.default = pkgs.mkShell {{
-                    buildInputs = [
-                        agdaWithPkgs
-                    ];
-                }};
-            }}
-    );
-}}
-"
-                .trim_start(),
-            )?;
-
-            fs::write(
-                format!("{name}.agda-lib"),
-                format!(
-                    "
-name: ${name}
-include: src
-depend: standard-library
-"
-                )
-                .trim_start(),
-            )?;
-
-            fs::write(
-                ".gitignore",
-                "
-build
-.agdai
-"
-                .trim_start(),
-            )?;
-
-            fs::create_dir("src/")?;
-
-            fs::write(
-                "src/Everything.agda",
-                "
-module Everything where
-"
-                .trim_start(),
-            )?;
+            init_package(&name)?;
 
             Ok(())
         }
         Some(Commands::Init) => {
-            unimplemented!();
+            let current_dir = env::current_dir()?;
+            let name = current_dir.to_str().ok_or(io::Error::other(
+                "Failed to convert current directory name to a package name.",
+            ))?;
+
+            println!("Initializing new package: \"{name}\"");
+
+            init_package(name)?;
+
+            Ok(())
         }
         Some(Commands::Add) => {
             unimplemented!();
@@ -203,4 +150,72 @@ module Everything where
         }
         None => Ok(()),
     }
+}
+
+fn init_package(name: &str) -> Result<()> {
+    fs::write(
+        "flake.nix",
+        "
+{{
+description = \"TODO: description of this package.\";
+
+inputs = {{
+nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";
+flake-utils.url = \"github:numtide/flake-utils\";
+}};
+
+outputs = {{ self, nixpkgs, flake-utils }}:
+flake-utils.lib.eachDefaultSystem (system:
+let
+    pkgs = nixpkgs.legacyPackages.${{system}};
+
+    agdaWithPkgs = pkgs.agda.withPackages (p: [
+        p.standard-library
+    ]);
+in
+    {{
+        devShells.default = pkgs.mkShell {{
+            buildInputs = [
+                agdaWithPkgs
+            ];
+        }};
+    }}
+);
+}}
+"
+        .trim_start(),
+    )?;
+
+    fs::write(
+        format!("{name}.agda-lib"),
+        format!(
+            "
+name: ${name}
+include: src
+depend: standard-library
+"
+        )
+        .trim_start(),
+    )?;
+
+    fs::write(
+        ".gitignore",
+        "
+build
+.agdai
+"
+        .trim_start(),
+    )?;
+
+    fs::create_dir("src/")?;
+
+    fs::write(
+        "src/Everything.agda",
+        "
+module Everything where
+"
+        .trim_start(),
+    )?;
+
+    Ok(())
 }
