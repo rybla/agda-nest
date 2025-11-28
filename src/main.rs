@@ -45,7 +45,10 @@ enum Commands {
         name: String,
     },
     #[command(about = "Create a new package in an existing directory")]
-    Init,
+    Init {
+        #[arg(help = "The name of the new package")]
+        name: String,
+    },
     #[command(about = "Add a dependencies for this package")]
     Add,
     #[command(about = "Remove dependencies from this package")]
@@ -93,7 +96,7 @@ fn main_impl() -> Result<()> {
             unimplemented!();
         }
         Some(Commands::New { name }) => {
-            println!("Creating new package: \"{name}\"");
+            println!("Creating new package, \"{name}\", in a new directory");
 
             let package_dir = format!("./{name}");
             let package_dir = Path::new(&package_dir);
@@ -106,15 +109,10 @@ fn main_impl() -> Result<()> {
 
             Ok(())
         }
-        Some(Commands::Init) => {
-            let current_dir = env::current_dir()?;
-            let name = current_dir.to_str().ok_or(io::Error::other(
-                "Failed to convert current directory name to a package name.",
-            ))?;
+        Some(Commands::Init { name }) => {
+            println!("Initializing new package, \"{name}\", in the current directory");
 
-            println!("Initializing new package: \"{name}\"");
-
-            init_package(name)?;
+            init_package(&name)?;
 
             Ok(())
         }
