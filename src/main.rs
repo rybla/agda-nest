@@ -1,7 +1,6 @@
-use std::{env, fs, io, path::Path};
-
 use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
+use std::{env, fs, path::Path};
 
 #[derive(Parser)]
 #[command(name = "agda-nest")]
