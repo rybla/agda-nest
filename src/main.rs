@@ -1,3 +1,6 @@
+use std::fs;
+
+use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -37,7 +40,10 @@ enum Commands {
     )]
     Doc,
     #[command(about = "Create a new package")]
-    New,
+    New {
+        #[arg(help = "The name of the new package")]
+        name: String,
+    },
     #[command(about = "Create a new package in an existing directory")]
     Init,
     #[command(about = "Add a dependencies for this package")]
@@ -63,6 +69,10 @@ enum Commands {
 }
 
 fn main() {
+    main_impl().unwrap_or_else(|e| println!("{e}"));
+}
+
+fn main_impl() -> Result<()> {
     let cli = Cli::parse();
 
     if cli.list {
@@ -82,8 +92,76 @@ fn main() {
         Some(Commands::Doc) => {
             unimplemented!();
         }
-        Some(Commands::New) => {
-            unimplemented!();
+        Some(Commands::New { name }) => {
+            println!("Creating new package: \"{name}\"");
+
+            fs::create_dir(format!("./{name}"))?;
+
+            fs::write(
+                format!("./{name}/flake.nix"),
+                "
+{{
+    description = \"TODO: description of this package.\";
+
+    inputs = {{
+        nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";
+        flake-utils.url = \"github:numtide/flake-utils\";
+    }};
+
+    outputs = {{ self, nixpkgs, flake-utils }}:
+    flake-utils.lib.eachDefaultSystem (system:
+        let
+            pkgs = nixpkgs.legacyPackages.${{system}};
+
+            agdaWithPkgs = pkgs.agda.withPackages (p: [
+                p.standard-library
+            ]);
+        in
+            {{
+                devShells.default = pkgs.mkShell {{
+                    buildInputs = [
+                        agdaWithPkgs
+                    ];
+                }};
+            }}
+    );
+}}
+"
+                .trim_start(),
+            )?;
+
+            fs::write(
+                format!("./{name}/{name}.agda-lib"),
+                format!(
+                    "
+name: ${name}
+include: src
+depend: standard-library
+"
+                )
+                .trim_start(),
+            )?;
+
+            fs::write(
+                format!("./{name}/.gitignore"),
+                "
+build
+.agdai
+"
+                .trim_start(),
+            )?;
+
+            fs::create_dir(format!("./{name}/src/"))?;
+
+            fs::write(
+                format!("./{name}/src/Everything.agda"),
+                "
+module Everything where
+"
+                .trim_start(),
+            )?;
+
+            Ok(())
         }
         Some(Commands::Init) => {
             unimplemented!();
@@ -118,6 +196,6 @@ fn main() {
         Some(Commands::Uninstall) => {
             unimplemented!();
         }
-        None => {}
+        None => Ok(()),
     }
 }
