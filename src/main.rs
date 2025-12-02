@@ -1,28 +1,51 @@
+mod default_package;
+
 use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
-use std::{env, fs, path::Path};
+use std::{env, fs, path::Path, process::Command};
 
-#[derive(Parser)]
-#[command(name = "agda-nest")]
-#[command(about = "Agda's package manager")]
+const NEST_HOME: &str = "~/.agda/nest/";
+
+#[derive(Parser, Debug)]
+#[command(name = "nest")]
+#[command(about = "nest: Agda's package manager")]
 #[command(version)]
 #[command(propagate_version = true)]
 #[command(arg_required_else_help = true)]
 struct Cli {
-    #[arg(long, help = "List installed commands")]
-    list: bool,
-
     #[arg(short, long, action = ArgAction::Count, help = "Use verbose output")]
     verbose: u8,
 
-    #[arg(short, long, help = "Do not print agda-nest log messages")]
+    #[arg(short, long, help = "Do not print nest log messages")]
     quiet: bool,
+
+    #[arg(
+        short,
+        long,
+        help = "Path to nest configuration file. By default, looks for nest.json"
+    )]
+    config: Option<String>,
 
     #[command(subcommand)]
     command: Option<Commands>,
 }
 
-#[derive(Subcommand)]
+impl Cli {
+    pub fn to_config(&self) -> Config {
+        Config {
+            verbose: self.verbose,
+            quiet: self.quiet,
+        }
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Config {
+    verbose: u8,
+    quiet: bool,
+}
+
+#[derive(Subcommand, Debug)]
 enum Commands {
     #[command(alias = "b", about = "Compile this package")]
     Build,
@@ -77,9 +100,23 @@ fn main() {
 fn main_impl() -> Result<()> {
     let cli = Cli::parse();
 
-    if cli.list {
-        unimplemented!();
+    if !has_nix()? {
+        println!(
+            "Nix not found. Please install Nix before proceeding. For installation instructions, visit https://nixos.org/download/"
+        );
+        return Ok(());
     }
+
+    let config = {
+        let config_filepath = cli.config.clone().unwrap_or_else(|| "nest.json".to_owned());
+        let config_str = fs::read_to_string(config_filepath)?;
+        let config_normal: Config = serde_json::from_str(&config_str)?;
+        let config_normal = serde_json::to_value(config_normal)?;
+        let config = cli.to_config();
+        let mut config = serde_json::to_value(config)?;
+        json_merge(&mut config, &config_normal);
+        anyhow::Ok(config)
+    };
 
     match cli.command {
         Some(Commands::Build) => {
@@ -104,14 +141,14 @@ fn main_impl() -> Result<()> {
             }
             env::set_current_dir(package_dir)?;
 
-            init_package(&name)?;
+            default_package::init_package(&name)?;
 
             Ok(())
         }
         Some(Commands::Init { name }) => {
             println!("Initializing new package, \"{name}\", in the current directory");
 
-            init_package(&name)?;
+            default_package::init_package(&name)?;
 
             Ok(())
         }
@@ -149,72 +186,47 @@ fn main_impl() -> Result<()> {
     }
 }
 
-fn init_package(name: &str) -> Result<()> {
-    fs::write(
-        "flake.nix",
-        "
-{{
-description = \"TODO: description of this package.\";
+fn has_nix() -> Result<bool> {
+    let output = Command::new("which").arg("nix").output()?;
+    Ok(output.status.success())
+}
 
-inputs = {{
-nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";
-flake-utils.url = \"github:numtide/flake-utils\";
-}};
+/// Recursive helper to merge two JSON values.
+/// Strategy:
+/// - If `cli` is "empty/default" (0, false, null), replace it with `config`.
+/// - If both are Objects, recurse into their fields.
+fn json_merge(v1: &mut serde_json::Value, v2: &serde_json::Value) {
+    use serde_json::Value;
 
-outputs = {{ self, nixpkgs, flake-utils }}:
-flake-utils.lib.eachDefaultSystem (system:
-let
-    pkgs = nixpkgs.legacyPackages.${{system}};
+    match (v1, v2) {
+        (Value::Object(o1), Value::Object(o2)) => {
+            for (k, v) in o2 {
+                // If CLI is missing the key, insert from config.
+                // If CLI has the key, recurse to check if value is default.
+                json_merge(o1.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (v1, v2) => {
+            // If the CLI value is a "default" (unset) value, take the config value.
+            if is_default_value(v1) && !is_default_value(v2) {
+                *v1 = v2.clone();
+            }
+        }
+    }
+}
 
-    agdaWithPkgs = pkgs.agda.withPackages (p: [
-        p.standard-library
-    ]);
-in
-    {{
-        devShells.default = pkgs.mkShell {{
-            buildInputs = [
-                agdaWithPkgs
-            ];
-        }};
-    }}
-);
-}}
-"
-        .trim_start(),
-    )?;
+/// Determines if a JSON value represents a "default" state (not explicitly set by user).
+/// Note: clap defaults `u8` to 0 and `bool` to false.
+fn is_default_value(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
 
-    fs::write(
-        format!("{name}.agda-lib"),
-        format!(
-            "
-name: ${name}
-include: src
-depend:
-    standard-library
-flags:
-"
-        )
-        .trim_start(),
-    )?;
-
-    fs::write(
-        ".gitignore",
-        "
-build
-.agdai
-"
-        .trim_start(),
-    )?;
-
-    fs::create_dir("src/")?;
-
-    fs::write(
-        "src/Everything.agda",
-        "
-module Everything where
-"
-        .trim_start(),
-    )?;
-
-    Ok(())
+    match v {
+        Value::Null => true,
+        Value::Bool(b) => !*b, // false is considered default
+        Value::Number(n) => {
+            // 0 is considered default
+            n.as_i64() == Some(0) || n.as_u64() == Some(0) || n.as_f64() == Some(0.0)
+        }
+        _ => false,
+    }
 }
